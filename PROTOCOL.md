@@ -64,3 +64,17 @@ PC ke WiFi adapter ka link 78 Mbps hai. Ye kagaz wala rate hai. Asal TCP speed e
 Lag ka hisaab 720 par aisa banta hai. GPU render 5 se 15 ms. JPEG encode 3 se 10 ms. 68 KB frame 20 Mbps par bhejne me lagbhag 28 ms. Phone par decode 5 se 15 ms. Screen par dikhne ka intezaar 0 se 17 ms. Kul lag aam taur par 50 se 90 ms. 480 par kul 35 se 60 ms. 960 par kul 80 se 140 ms. Cable par bhejne ka samay 70 KB ke liye 6 ms se kam aur aana jaana 1 se 3 ms, isliye cable par 720 ka kul lag 25 se 45 ms ke aas paas rehna chahiye.
 
 Salah pakki: shuruaat 720 se karo. Lag 90 ms se upar jaye to 480 par aao. 960 sirf cable ya tagde WiFi ke liye rakho.
+
+## Protocol v2 stream, FPS 120 raasta
+
+Pehla asal run proof 1 Jan 2027: phone FPS 51, Lag 16 ms, Render 2 ms. PC RX 6500 XT render 3.6 ms. Matlab card 120 FPS ke liye taiyaar hai, rukawat har frame par naya HTTP request aur JPEG decode hai. v2 wahi rukawat hatata hai.
+
+TCP port 8766 par lagatar connection rehta hai. Client pehle ek line JSON bhejta hai jisme code, w aur fps hota hai. Server ek line JSON jawab deta hai jisme ok, codec, encoder, gpu, gpu_real, w aur h hota hai. Galat code par ok false aur connection band.
+
+Uske baad client control line JSON bhejta hai jisme yaw, pitch, zoom, w aur fps hota hai. Ping ke liye ping wala JSON jata hai.
+
+Server binary packet dhakelata hai. Header 22 byte big endian hai: payload_len, type, keyframe, width, height, seq, render_ms aur server_ms. Type 1 H264 access unit hai, type 2 JPEG fallback hai, type 4 pong hai.
+
+Encoder pehle card ka hardware encoder h264_amf hai, phir libx264, phir JPEG fallback. Phone par MediaCodec hardware decode hota hai. Frame pacing target zyada se zyada 120 FPS hai, peeche padne par frame chhod diya jata hai, line nahi banti. Size aur bitrate lag dekh kar badalte hain. Connection toote to phone khud dobara judta hai.
+
+Number ka sach: 120 FPS ka pakka daava phone par proof ke baad hi hoga. 720 size par H264 karib 12 Mbps lega. PC WiFi link 78 Mbps par ye mumkin hai, lekin asal speed signal par hai. Cable par 120 sabse pakka raasta hai. Phone screen refresh rate se zyada FPS dikhega nahi, isliye 120 wali screen par hi poora fayda milega.

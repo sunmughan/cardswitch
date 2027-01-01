@@ -25,6 +25,12 @@ if errorlevel 1 (
 )
 
 echo.
+where ffmpeg >nul 2>nul
+if errorlevel 1 (
+  echo Hardware encoder ke liye ffmpeg lag raha hai, pehli baar time lagega...
+  winget install --id Gyan.FFmpeg -e --silent --accept-source-agreements --accept-package-agreements
+)
+echo.
 echo CardSwitch khul raha hai.
 echo Windows Firewall puche to "Allow access" dabana.
 echo Window me Start dabao, phir phone me address aur pair code daalo.

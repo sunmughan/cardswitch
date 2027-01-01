@@ -18,10 +18,13 @@ import argparse
 import io
 import json
 import math
+import os
 import queue
 import secrets
+import shutil
 import socket
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -288,6 +291,384 @@ def encode_jpeg(raw_bottom_up, width, height):
     return buf.getvalue()
 
 
+# ---------------------------------------------------------------- stream v2
+# Lagatar TCP connection par frame dhakelna. HTTP wala raasta fallback hai.
+# Header 22 byte: payload_len, type, keyframe, width, height, seq,
+# render_ms, server_ms. Type 1 H264, type 2 JPEG, type 4 pong.
+PACKET_HEADER = struct.Struct(">IBBHHIfI")
+STREAM_PORT_OFFSET = 1
+
+
+def flip_raw(raw, width, height):
+    try:
+        import numpy as np
+        img = np.frombuffer(raw, dtype=np.uint8).reshape(height, width, 3)
+        return img[::-1].tobytes()
+    except Exception:
+        from PIL import Image
+        img = Image.frombytes("RGB", (width, height), raw)
+        return img.transpose(Image.FLIP_TOP_BOTTOM).tobytes()
+
+
+def find_ffmpeg():
+    return shutil.which("ffmpeg")
+
+
+def ffmpeg_encoders(path):
+    try:
+        out = subprocess.run([path, "-hide_banner", "-encoders"],
+                             capture_output=True, text=True, timeout=10)
+        return out.stdout
+    except Exception:
+        return ""
+
+
+class H264Encoder:
+    """ffmpeg pipe. Pehle card ka h264_amf, phir libx264."""
+
+    def __init__(self, width, height, fps, on_packet):
+        self.width = width
+        self.height = height
+        self.fps = fps
+        self.on_packet = on_packet
+        self.proc = None
+        self.name = "jpeg"
+        self.alive = False
+        self._reader = None
+        self._start()
+
+    def _bitrate(self):
+        base = {480: 6_000_000, 720: 12_000_000, 960: 20_000_000}
+        rate = base.get(self.width, 12_000_000)
+        return int(rate * max(0.25, min(1.0, self.fps / 120.0)))
+
+    def _command(self, encoder):
+        path = find_ffmpeg()
+        if not path:
+            return None
+        cmd = [path, "-hide_banner", "-loglevel", "error",
+               "-f", "rawvideo", "-pix_fmt", "rgb24",
+               "-s", "%dx%d" % (self.width, self.height),
+               "-r", str(self.fps), "-i", "-",
+               "-an", "-c:v", encoder,
+               "-b:v", str(self._bitrate()),
+               "-maxrate", str(self._bitrate()),
+               "-bufsize", str(self._bitrate() // 2),
+               "-g", "120", "-bf", "0",
+               "-pix_fmt", "yuv420p"]
+        if encoder == "h264_amf":
+            cmd += ["-usage", "ultralowlatency", "-quality", "speed",
+                    "-rc", "cbr"]
+        else:
+            cmd += ["-preset", "ultrafast", "-tune", "zerolatency",
+                    "-x264-params", "repeat-headers=1:sliced-threads=0"]
+        cmd += ["-flush_packets", "1", "-f", "h264", "-"]
+        return cmd
+
+    def _start(self):
+        path = find_ffmpeg()
+        if not path:
+            return
+        listing = ffmpeg_encoders(path)
+        for encoder in ("h264_amf", "libx264"):
+            if encoder not in listing:
+                continue
+            try:
+                proc = subprocess.Popen(
+                    self._command(encoder),
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL)
+            except Exception:
+                continue
+            # Pehla frame aane par hi pakka hoga, abhi ummeed wala naam rakho.
+            # Process turant mare to reader alive false kar dega aur
+            # session JPEG fallback par chala jayega.
+            self.proc = proc
+            self.name = encoder
+            self.alive = True
+            self._reader = threading.Thread(target=self._read_loop,
+                                            daemon=True)
+            self._reader.start()
+            return
+
+    def _read_loop(self):
+        buf = bytearray()
+        try:
+            while True:
+                chunk = self.proc.stdout.read1(65536)
+                if not chunk:
+                    break
+                buf += chunk
+                while True:
+                    first = buf.find(b"\x00\x00\x00\x01")
+                    if first < 0:
+                        break
+                    second = buf.find(b"\x00\x00\x00\x01", first + 4)
+                    if second < 0:
+                        break
+                    nal = bytes(buf[first:second])
+                    del buf[:second]
+                    if len(nal) > 4:
+                        self.on_packet(nal)
+        except Exception:
+            pass
+        self.alive = False
+
+    def write(self, raw_top_down):
+        if not self.alive or self.proc is None:
+            return False
+        try:
+            self.proc.stdin.write(raw_top_down)
+            self.proc.stdin.flush()
+            return True
+        except Exception:
+            self.alive = False
+            return False
+
+    def close(self):
+        self.alive = False
+        if self.proc is not None:
+            try:
+                self.proc.stdin.close()
+            except Exception:
+                pass
+            try:
+                self.proc.terminate()
+            except Exception:
+                pass
+            self.proc = None
+
+
+class StreamSession:
+    def __init__(self, service, conn, addr):
+        self.service = service
+        self.conn = conn
+        self.addr = addr
+        self.send_lock = threading.Lock()
+        self.state_lock = threading.Lock()
+        self.yaw = 0.6
+        self.pitch = 0.35
+        self.zoom = 1.0
+        self.width = 720
+        self.fps = 120
+        self.seq = 0
+        self.render_ms = 0.0
+        self.encoder = None
+        self.closed = False
+        self.started_at = time.monotonic()
+
+    def send_packet(self, ptype, payload, keyframe=0):
+        with self.send_lock:
+            self.seq += 1
+            header = PACKET_HEADER.pack(
+                len(payload), ptype, keyframe, self.width,
+                self.width * 3 // 4, self.seq, float(self.render_ms),
+                int((time.monotonic() - self.started_at) * 1000) & 0xFFFFFFFF)
+            self.conn.sendall(header + payload)
+
+    def send_line(self, payload):
+        self.conn.sendall((json.dumps(payload) + "\n").encode("utf-8"))
+
+    def read_line(self, buf):
+        while b"\n" not in buf:
+            chunk = self.conn.recv(4096)
+            if not chunk:
+                return None, buf
+            buf += chunk
+            if len(buf) > 65536:
+                return None, buf
+        line, buf = buf.split(b"\n", 1)
+        return line, buf
+
+    def control_loop(self, buf):
+        while not self.closed:
+            try:
+                line, buf = self.read_line(buf)
+            except Exception:
+                break
+            if line is None:
+                break
+            try:
+                msg = json.loads(line.decode("utf-8"))
+            except Exception:
+                continue
+            if "ping" in msg:
+                try:
+                    self.send_packet(4, struct.pack(">Q", int(msg["ping"])))
+                except Exception:
+                    break
+                continue
+            with self.state_lock:
+                if "yaw" in msg:
+                    self.yaw = float(msg["yaw"])
+                if "pitch" in msg:
+                    self.pitch = max(-1.4, min(1.4, float(msg["pitch"])))
+                if "zoom" in msg:
+                    self.zoom = max(0.45, min(2.4, float(msg["zoom"])))
+                if "w" in msg:
+                    wanted = int(msg["w"])
+                    self.width = min(ALLOWED_WIDTHS,
+                                     key=lambda a: abs(a - wanted))
+                if "fps" in msg:
+                    self.fps = max(10, min(120, int(msg["fps"])))
+        self.closed = True
+
+    def on_nal(self, nal):
+        nal_type = nal[4] & 0x1F if len(nal) > 4 else 0
+        try:
+            self.send_packet(1, nal, 1 if nal_type == 5 else 0)
+            if nal_type in (1, 5):
+                self.service.stats.record_frame(
+                    self.render_ms, self.addr[0])
+        except Exception:
+            self.closed = True
+
+    def run(self):
+        self.conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.conn.settimeout(10)
+        buf = b""
+        try:
+            line, buf = self.read_line(buf)
+            if line is None:
+                return
+            hello = json.loads(line.decode("utf-8"))
+            if not secrets.compare_digest(str(hello.get("code", "")),
+                                          self.service.pair_code):
+                time.sleep(0.25)
+                self.send_line({"ok": False,
+                                "error": "pair code galat hai"})
+                return
+            wanted = int(hello.get("w", 720))
+            self.width = min(ALLOWED_WIDTHS,
+                             key=lambda a: abs(a - wanted))
+            self.fps = max(10, min(120, int(hello.get("fps", 120))))
+        except Exception:
+            return
+        self.conn.settimeout(None)
+        self.encoder = H264Encoder(self.width, self.width * 3 // 4,
+                                   self.fps, self.on_nal)
+        codec = "h264" if self.encoder.alive else "jpeg"
+        self.service.encoder_name = self.encoder.name
+        try:
+            self.send_line({
+                "ok": True, "codec": codec,
+                "encoder": self.encoder.name,
+                "gpu": self.service.gpu_name,
+                "gpu_real": self.service.gpu_real,
+                "w": self.width, "h": self.width * 3 // 4,
+            })
+        except Exception:
+            self.encoder.close()
+            return
+        control = threading.Thread(target=self.control_loop, args=(buf,),
+                                   daemon=True)
+        control.start()
+        self.frame_loop()
+        self.closed = True
+        if self.encoder:
+            self.encoder.close()
+        try:
+            self.conn.close()
+        except Exception:
+            pass
+
+    def frame_loop(self):
+        next_at = time.monotonic()
+        active_width = self.width
+        active_fps = self.fps
+        while not self.closed and self.service.running:
+            with self.state_lock:
+                yaw, pitch, zoom = self.yaw, self.pitch, self.zoom
+                width, fps = self.width, self.fps
+            if width != active_width or fps != active_fps:
+                active_width, active_fps = width, fps
+                if self.encoder:
+                    self.encoder.close()
+                self.encoder = H264Encoder(width, width * 3 // 4, fps,
+                                           self.on_nal)
+                self.service.encoder_name = self.encoder.name
+            height = width * 3 // 4
+            started = time.perf_counter()
+            try:
+                raw = self.service.worker.render(
+                    width, height, pitch, yaw, zoom,
+                    time.monotonic() - self.started_at)
+            except Exception:
+                time.sleep(0.05)
+                continue
+            self.render_ms = (time.perf_counter() - started) * 1000.0
+            sent = False
+            if self.encoder and self.encoder.alive:
+                sent = self.encoder.write(flip_raw(raw, width, height))
+            if not sent:
+                # Hardware encoder na mile ya mare to JPEG packet fallback.
+                if self.encoder and self.encoder.name != "jpeg":
+                    self.service.encoder_name = "jpeg"
+                try:
+                    jpeg = encode_jpeg(raw, width, height)
+                    self.send_packet(2, jpeg, 1)
+                    self.service.stats.record_frame(
+                        self.render_ms, self.addr[0])
+                except Exception:
+                    break
+            # Frame pacing: target samay par agla frame, peeche pade to
+            # purana samay chhod do, line kabhi mat banao.
+            interval = 1.0 / max(10, fps)
+            next_at += interval
+            delay = next_at - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            elif delay < -interval * 2:
+                next_at = time.monotonic()
+
+
+class StreamServer(threading.Thread):
+    def __init__(self, service):
+        super().__init__(daemon=True, name="stream-server")
+        self.service = service
+        self.sock = None
+        self.session = None
+
+    def run(self):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("0.0.0.0", self.service.port + STREAM_PORT_OFFSET))
+        self.sock.listen(2)
+        self.sock.settimeout(1.0)
+        while self.service.running:
+            try:
+                conn, addr = self.sock.accept()
+            except socket.timeout:
+                continue
+            except Exception:
+                break
+            if self.session is not None:
+                self.session.closed = True
+                try:
+                    self.session.conn.close()
+                except Exception:
+                    pass
+            self.session = StreamSession(self.service, conn, addr)
+            threading.Thread(target=self.session.run, daemon=True).start()
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+
+    def stop(self):
+        if self.session is not None:
+            self.session.closed = True
+            try:
+                self.session.conn.close()
+            except Exception:
+                pass
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            except Exception:
+                pass
+
+
 # ---------------------------------------------------------------- service
 
 
@@ -398,6 +779,8 @@ class Service:
         self.stats = Stats()
         self.server = None
         self.server_thread = None
+        self.stream = None
+        self.encoder_name = "jpeg"
         self.lock = threading.Lock()
 
     @property
@@ -430,10 +813,15 @@ class Service:
                 target=self.server.serve_forever, daemon=True,
                 name="http-server")
             self.server_thread.start()
+            self.stream = StreamServer(self)
+            self.stream.start()
 
     def stop(self):
         with self.lock:
             server, self.server = self.server, None
+        if self.stream is not None:
+            self.stream.stop()
+            self.stream = None
         if server is not None:
             server.shutdown()
             server.server_close()
@@ -702,7 +1090,7 @@ class Window:
         if not ready:
             gpu_line = "GPU jaanch chal rahi hai"
         elif self.service.gpu_real:
-            gpu_line = "Asal GPU render karega"
+            gpu_line = "Asal GPU, encoder " + self.service.encoder_name
         else:
             gpu_line = "CPU fallback render karega"
         canvas.create_text(x, y + 66, text=gpu_line, fill=SECONDARY,
