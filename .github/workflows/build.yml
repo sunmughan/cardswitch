@@ -22,10 +22,20 @@ jobs:
           gradle-version: "8.9"
       - name: Build APK
         working-directory: android
+        env:
+          CARDSWITCH_KEYSTORE_BASE64: ${{ secrets.CARDSWITCH_KEYSTORE_BASE64 }}
+          CARDSWITCH_KEYSTORE_PASSWORD: ${{ secrets.CARDSWITCH_KEYSTORE_PASSWORD }}
+          CARDSWITCH_KEY_ALIAS: ${{ secrets.CARDSWITCH_KEY_ALIAS }}
+          CARDSWITCH_KEY_PASSWORD: ${{ secrets.CARDSWITCH_KEY_PASSWORD }}
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: "1.1.${{ github.run_number }}"
         run: |
+          echo "$CARDSWITCH_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/cardswitch.p12"
+          export CARDSWITCH_KEYSTORE_PATH="$RUNNER_TEMP/cardswitch.p12"
+          export VERSION_CODE=$((100 + VERSION_CODE))
           gradle wrapper --gradle-version 8.9
-          ./gradlew assembleDebug --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk ../cardswitch.apk
+          ./gradlew assembleRelease --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk ../cardswitch.apk
           ls -lh ../cardswitch.apk
       - uses: actions/upload-artifact@v4
         with:

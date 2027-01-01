@@ -11,13 +11,26 @@ android {
         applicationId = "tech.codeair.wirelessgpu"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.1.1"
+        versionCode = (System.getenv("VERSION_CODE") ?: "106").toInt()
+        versionName = System.getenv("VERSION_NAME") ?: "1.1.2"
     }
 
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("CARDSWITCH_KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("CARDSWITCH_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("CARDSWITCH_KEY_ALIAS")
+                keyPassword = System.getenv("CARDSWITCH_KEY_PASSWORD")
+                storeType = "PKCS12"
+            }
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
         }
         debug {
             isMinifyEnabled = false
