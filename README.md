@@ -55,6 +55,17 @@ Install it. Type the address and pair code from the PC window. Tap **Connect**.
 
 First time only: if an old CardSwitch is already on the phone, remove it once, then install this one. After that, every new build installs over the old one. Your saved address and code stay.
 
+## Prove It Is Real
+
+![Phone to PC graphics card](docs/flow.png)
+
+You drag. The PC card renders. The frame returns.
+
+1. Tap **Test PC** in the app. Drag the scene. It turns. That turn was rendered on the PC card.
+2. Tap **Test Phone**. Drag again. This scene is made on the phone. See the difference.
+3. On the PC, tap **Stop**. The phone frame freezes and Shown FPS falls to 0. The Frames shown count also stops.
+4. On the PC, tap **Start**. The frame moves again. Only real PC frames can do that.
+
 ## Two Ways To Connect
 
 **Wireless** uses your WiFi. Keep the phone and PC on the same WiFi.
@@ -63,7 +74,7 @@ First time only: if an old CardSwitch is already on the phone, remove it once, t
 
 ## What You See
 
-Shown FPS counts only frames you really see on the screen. It never goes above your screen refresh rate. A small line below shows how many frames come from the PC each second. Lag and Render time sit beside it. Drag to rotate. Pinch to zoom.
+Shown FPS counts only frames you really see on the screen. It never goes above your screen refresh rate. A small line below shows how many frames come from the PC each second. Ping is the real measured trip time to the PC and back. Render time comes from the PC itself. If a number is not measured yet, the app shows a dash, never a made up zero. Drag to rotate. Pinch to zoom.
 
 Switch between **Phone GPU** and **PC GPU** any time.
 

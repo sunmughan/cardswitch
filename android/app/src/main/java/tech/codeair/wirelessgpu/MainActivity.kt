@@ -82,6 +82,7 @@ class MainActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var fpsText: TextView
     private lateinit var incomingText: TextView
+    private lateinit var shownCountText: TextView
     private lateinit var lagText: TextView
     private lateinit var renderText: TextView
     private lateinit var frameBox: FrameBox
@@ -113,7 +114,13 @@ class MainActivity : Activity() {
     @Volatile private var fpsValue = 0.0
     @Volatile private var incomingFpsValue = 0.0
     @Volatile private var lagMs = 0L
-    @Volatile private var renderMs = 0.0
+    // Ping asal naapa hua round trip hai. Naapa na ho to dash dikhta hai, zero nahi.
+    @Volatile private var pingMs = -1L
+    // Render time PC ke packet se asal aata hai. Na aaya ho to dash, zero nahi.
+    @Volatile private var renderMs = -1.0
+    @Volatile private var totalShownFrames = 0L
+    @Volatile private var liveGpuNote = ""
+    @Volatile private var lastPacketType = 0
     @Volatile private var lastReceivedAtMs = 0L
     @Volatile private var lastStatsPostMs = 0L
     private var cachedRefreshCap = 60.0
@@ -395,7 +402,7 @@ class MainActivity : Activity() {
             ).apply { bottomMargin = dp(12) }
         }
         val fpsCard = statCard("Shown FPS")
-        val lagCard = statCard("Lag")
+        val lagCard = statCard("Ping")
         val renderCard = statCard("Render")
         fpsText = fpsCard.second
         lagText = lagCard.second
@@ -413,6 +420,57 @@ class MainActivity : Activity() {
             ).apply { bottomMargin = dp(12) }
         }
         root.addView(incomingText)
+
+        val testCard = card()
+        testCard.addView(label("Real Test", 13f, secondary, true))
+        testCard.addView(verticalSpacer(8))
+        val flowRow = row()
+        fun flowBox(text: String): TextView = label(text, 11f, textColor, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+            background = rounded(bg, 8)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        fun flowArrow(): TextView = label("\u2192", 14f, accent, true).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(20), ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        flowRow.addView(flowBox("You drag"))
+        flowRow.addView(flowArrow())
+        flowRow.addView(flowBox("PC card renders"))
+        flowRow.addView(flowArrow())
+        flowRow.addView(flowBox("Frame returns"))
+        testCard.addView(flowRow)
+        testCard.addView(verticalSpacer(10))
+        testCard.addView(label("1. Tap Test PC. Drag the scene. It turns. That turn was rendered on the PC card.", 12f, secondary))
+        testCard.addView(verticalSpacer(6))
+        testCard.addView(label("2. Tap Test Phone. Drag again. This scene is made on the phone. See the difference.", 12f, secondary))
+        testCard.addView(verticalSpacer(6))
+        testCard.addView(label("3. On the PC, tap Stop. The phone frame freezes and Shown FPS falls to 0.", 12f, secondary))
+        testCard.addView(verticalSpacer(6))
+        testCard.addView(label("4. On the PC, tap Start. The frame moves again. Only real PC frames can do that.", 12f, secondary))
+        testCard.addView(verticalSpacer(10))
+        val testRow = row()
+        val testPcButton = makeButton("Test PC", 40)
+        val testPhoneButton = makeButton("Test Phone", 40)
+        testPcButton.setOnClickListener {
+            setPcMode(true)
+            if (!running.get()) startLoop()
+        }
+        testPhoneButton.setOnClickListener {
+            setPcMode(false)
+            if (!running.get()) startLoop()
+        }
+        testRow.addView(testPcButton)
+        testRow.addView(spacer(8))
+        testRow.addView(testPhoneButton)
+        testCard.addView(testRow)
+        testCard.addView(verticalSpacer(8))
+        shownCountText = label("Frames shown: 0", 12f, secondary).apply {
+            gravity = Gravity.CENTER
+        }
+        testCard.addView(shownCountText)
+        root.addView(testCard)
         root.addView(connCard)
         root.addView(gpuCard)
 
@@ -540,6 +598,8 @@ class MainActivity : Activity() {
             h264Active = false
             synchronized(codecLock) { releaseDecoderLocked() }
         }
+        pingMs = -1L
+        renderMs = -1.0
         if (::incomingText.isInitialized) {
             incomingText.visibility = if (pc) View.VISIBLE else View.GONE
         }
@@ -583,7 +643,10 @@ class MainActivity : Activity() {
         fpsValue = 0.0
         incomingFpsValue = 0.0
         lagMs = 0
-        renderMs = 0.0
+        pingMs = -1L
+        renderMs = -1.0
+        totalShownFrames = 0L
+        lastPacketType = 0
         hasPong = false
         rttHalfMs = 0.0
         needKeyframe = true
@@ -642,6 +705,8 @@ class MainActivity : Activity() {
         }
         fpsValue = 0.0
         incomingFpsValue = 0.0
+        pingMs = -1L
+        renderMs = -1.0
         updateStats()
     }
 
@@ -696,6 +761,7 @@ class MainActivity : Activity() {
     private fun onFrameShown() {
         val now = SystemClock.elapsedRealtime()
         synchronized(statsLock) {
+            totalShownFrames++
             shownFrameTimes.addLast(now)
             refreshFpsValuesLocked(now)
         }
@@ -734,8 +800,19 @@ class MainActivity : Activity() {
             incomingText.text =
                 "From PC: ${String.format(Locale.US, "%.0f", incomingFpsValue)} fps"
         }
-        setStat(lagText, lagMs.toString(), "ms")
-        setStat(renderText, String.format(Locale.US, "%.0f", renderMs), "ms")
+        if (pingMs >= 0) {
+            setStat(lagText, pingMs.toString(), "ms")
+        } else {
+            setStat(lagText, "\u2013", "")
+        }
+        if (renderMs >= 0) {
+            setStat(renderText, String.format(Locale.US, "%.0f", renderMs), "ms")
+        } else {
+            setStat(renderText, "\u2013", "")
+        }
+        if (::shownCountText.isInitialized) {
+            shownCountText.text = "Frames shown: $totalShownFrames"
+        }
     }
 
     private fun estimateLag(decodeMs: Long): Long {
@@ -921,6 +998,7 @@ class MainActivity : Activity() {
                     synchronized(codecLock) { releaseDecoderLocked() }
                 }
                 val gpuNote = if (gpuReal) gpu else "$gpu, CPU fallback"
+                liveGpuNote = gpuNote
                 postStatus(
                     if (encoder.isEmpty()) "Live: $gpuNote" else "Live: $gpuNote, $encoder"
                 )
@@ -972,7 +1050,16 @@ class MainActivity : Activity() {
             val payload = ByteArray(payloadLength)
             if (payloadLength > 0) data.readFully(payload)
             lastRenderMs = render
-            if (type == 1 || type == 2) onFrameReceived()
+            if (type == 1 || type == 2) {
+                onFrameReceived()
+                if (type != lastPacketType && liveGpuNote.isNotEmpty()) {
+                    lastPacketType = type
+                    postStatus(
+                        if (type == 2) "Live: $liveGpuNote, jpeg"
+                        else "Live: $liveGpuNote, h264"
+                    )
+                }
+            }
             when (type) {
                 1 -> handleH264(payload, keyframe, width, height, render)
                 2 -> handleJpeg(payload, render)
@@ -989,6 +1076,7 @@ class MainActivity : Activity() {
         val rtt = SystemClock.elapsedRealtime() - sentAt
         if (rtt in 0..10000) {
             rttHalfMs = rtt / 2.0
+            pingMs = rtt
             hasPong = true
         }
     }
@@ -1221,15 +1309,12 @@ class MainActivity : Activity() {
 
     private fun phoneFrameLoop() {
         while (running.get()) {
-            val frameStart = SystemClock.elapsedRealtime()
             mainHandler.post {
                 frameView.pcMode = false
                 frameView.yaw = yaw
                 frameView.pitch = pitch
                 frameView.zoom = zoom
                 frameView.invalidate()
-                val render = (SystemClock.elapsedRealtime() - frameStart).toDouble()
-                onFrameShownPhone(render)
             }
             try {
                 Thread.sleep(16)
@@ -1245,9 +1330,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun onFrameShownPhone(render: Double) {
-        onFrameMeta(render.toLong(), render)
-    }
 
     override fun onDestroy() {
         running.set(false)
@@ -1427,7 +1509,9 @@ class MainActivity : Activity() {
                 return
             }
             if (!pcMode) {
+                val drawStart = System.nanoTime()
                 drawCube(canvas)
+                renderMs = (System.nanoTime() - drawStart) / 1000000.0
                 onFrameShown()
                 canvas.drawRoundRect(rect, dp(12).toFloat(), dp(12).toFloat(), borderPaint)
                 return
