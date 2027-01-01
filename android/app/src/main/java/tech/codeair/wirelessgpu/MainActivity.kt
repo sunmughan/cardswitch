@@ -9,12 +9,17 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -55,7 +60,9 @@ class MainActivity : Activity() {
     private lateinit var wirelessChip: Button
     private lateinit var cableChip: Button
     private lateinit var statusText: TextView
-    private lateinit var statsText: TextView
+    private lateinit var fpsText: TextView
+    private lateinit var lagText: TextView
+    private lateinit var renderText: TextView
     private lateinit var frameView: FrameView
     private lateinit var zoomSlider: SeekBar
 
@@ -75,6 +82,10 @@ class MainActivity : Activity() {
     @Volatile private var lagMs = 0L
     @Volatile private var renderMs = 0.0
     private var startSeconds = SystemClock.elapsedRealtime() / 1000.0
+    private val frameSizes = intArrayOf(480, 720, 960)
+    @Volatile private var frameSizeIndex = 1
+    private val lagSamples = ArrayDeque<Long>()
+    private var lastSizeChangeMs = 0L
 
     private fun dp(value: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
@@ -99,7 +110,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun makeButton(text: String, heightDp: Int = 48): Button {
+    private fun makeButton(text: String, heightDp: Int = 48, radiusDp: Int = 12): Button {
         return Button(this).apply {
             this.text = text
             setTextColor(textColor)
@@ -111,7 +122,7 @@ class MainActivity : Activity() {
             minHeight = 0
             minimumHeight = 0
             setPadding(dp(8), 0, dp(8), 0)
-            background = rounded(surface)
+            background = rounded(surface, radiusDp)
             layoutParams = LinearLayout.LayoutParams(0, dp(heightDp), 1f)
         }
     }
@@ -127,7 +138,7 @@ class MainActivity : Activity() {
             isSingleLine = true
             includeFontPadding = false
             setPadding(dp(12), 0, dp(12), 0)
-            background = rounded(surface)
+            background = rounded(surface, 8)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40))
         }
     }
@@ -168,6 +179,42 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun statCard(name: String): Pair<LinearLayout, TextView> {
+        val number = label("0", 16f, textColor, true).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = rounded(surface)
+            layoutParams = LinearLayout.LayoutParams(0, dp(64), 1f)
+            addView(label(name, 12f, secondary).apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            })
+            addView(number)
+        }
+        return box to number
+    }
+
+    private fun setStat(view: TextView, value: String, unit: String) {
+        if (unit.isEmpty()) {
+            view.text = value
+            return
+        }
+        val full = "$value $unit"
+        view.text = SpannableString(full).apply {
+            setSpan(RelativeSizeSpan(0.75f), value.length + 1, full.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(ForegroundColorSpan(secondary), value.length + 1, full.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = bg
@@ -179,18 +226,15 @@ class MainActivity : Activity() {
             setBackgroundColor(bg)
         }
 
-        val title = label("Wireless GPU", 24f, textColor, true)
+        val title = label("Wireless GPU", 20f, textColor, true)
         root.addView(title)
-        root.addView(verticalSpacer(4))
-        root.addView(label("PC graphics phone par, cable ya wireless", 13f, secondary))
-        root.addView(verticalSpacer(16))
+        root.addView(verticalSpacer(12))
 
         // Connection card
         val connCard = card()
         connCard.addView(label("PC address", 13f, secondary, true))
         connCard.addView(verticalSpacer(6))
         addressInput = makeInput("192.168.1.10:8765", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
-        addressInput.setText("192.168.1.10:8765")
         connCard.addView(addressInput)
         connCard.addView(verticalSpacer(10))
         connCard.addView(label("Pair code", 13f, secondary, true))
@@ -200,8 +244,8 @@ class MainActivity : Activity() {
         connCard.addView(verticalSpacer(12))
 
         val chipRow = row()
-        wirelessChip = makeButton("Wireless", 32)
-        cableChip = makeButton("Cable", 32)
+        wirelessChip = makeButton("Wireless", 32, 8)
+        cableChip = makeButton("Cable", 32, 8)
         chipRow.addView(wirelessChip)
         chipRow.addView(spacer(8))
         chipRow.addView(cableChip)
@@ -217,7 +261,6 @@ class MainActivity : Activity() {
         statusText = label("Ready", 13f, secondary)
         statusText.gravity = Gravity.CENTER
         connCard.addView(statusText)
-        root.addView(connCard)
 
         // Graphics card
         val gpuCard = card()
@@ -230,13 +273,12 @@ class MainActivity : Activity() {
         gpuRow.addView(spacer(8))
         gpuRow.addView(pcButton)
         gpuCard.addView(gpuRow)
-        root.addView(gpuCard)
 
         // Frame card
         val frameCard = card()
         frameView = FrameView(this)
         frameView.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(320)
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         )
         frameCard.addView(frameView)
         frameCard.addView(verticalSpacer(10))
@@ -244,16 +286,35 @@ class MainActivity : Activity() {
         zoomSlider = SeekBar(this).apply {
             max = 300
             progress = 100
+            progressTintList = ColorStateList.valueOf(accent)
+            progressBackgroundTintList = ColorStateList.valueOf(secondary)
+            thumbTintList = ColorStateList.valueOf(accent)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(36)
             )
         }
         frameCard.addView(zoomSlider)
-        frameCard.addView(verticalSpacer(6))
-        statsText = label("FPS 0   Lag 0 ms   Render 0 ms", 15f, textColor, true)
-        statsText.gravity = Gravity.CENTER
-        frameCard.addView(statsText)
         root.addView(frameCard)
+
+        val statsRow = row().apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
+        }
+        val fpsCard = statCard("FPS")
+        val lagCard = statCard("Lag")
+        val renderCard = statCard("Render")
+        fpsText = fpsCard.second
+        lagText = lagCard.second
+        renderText = renderCard.second
+        statsRow.addView(fpsCard.first)
+        statsRow.addView(spacer(12))
+        statsRow.addView(lagCard.first)
+        statsRow.addView(spacer(12))
+        statsRow.addView(renderCard.first)
+        root.addView(statsRow)
+        root.addView(connCard)
+        root.addView(gpuCard)
 
         root.addView(label("Drag ghumao, pinch zoom karo", 12f, secondary).apply {
             gravity = Gravity.CENTER
@@ -286,18 +347,29 @@ class MainActivity : Activity() {
 
         setCable(false)
         setPcMode(true)
+        styleConnect(false)
         updateStats()
     }
 
-    private fun styleToggle(button: Button, selected: Boolean) {
-        button.background = if (selected) rounded(accent, 12, accent) else rounded(surface)
-        button.setTextColor(if (selected) Color.WHITE else textColor)
+    private fun styleToggle(button: Button, selected: Boolean, radiusDp: Int = 12) {
+        button.background = if (selected) rounded(surface, radiusDp, accent) else rounded(surface, radiusDp)
+        button.setTextColor(if (selected) accent else textColor)
+    }
+
+    private fun styleConnect(isRunning: Boolean) {
+        if (isRunning) {
+            connectButton.background = rounded(surface, 12, border)
+            connectButton.setTextColor(textColor)
+        } else {
+            connectButton.background = rounded(accent, 12, accent)
+            connectButton.setTextColor(textColor)
+        }
     }
 
     private fun setCable(cable: Boolean) {
         cableMode = cable
-        styleToggle(wirelessChip, !cable)
-        styleToggle(cableChip, cable)
+        styleToggle(wirelessChip, !cable, 8)
+        styleToggle(cableChip, cable, 8)
         if (cable) {
             addressInput.setText("127.0.0.1:8765")
             addressInput.isEnabled = false
@@ -306,7 +378,7 @@ class MainActivity : Activity() {
             addressInput.isEnabled = true
             addressInput.alpha = 1f
             if (addressInput.text.toString() == "127.0.0.1:8765") {
-                addressInput.setText("192.168.1.10:8765")
+                addressInput.setText("")
             }
         }
     }
@@ -340,7 +412,14 @@ class MainActivity : Activity() {
 
     private fun startLoop() {
         if (running.get()) return
+        if (pcMode && addressInput.text.toString().trim().isEmpty()) {
+            statusText.text = "PC address likho"
+            return
+        }
         running.set(true)
+        frameSizeIndex = 1
+        lagSamples.clear()
+        lastSizeChangeMs = SystemClock.elapsedRealtime()
         startSeconds = SystemClock.elapsedRealtime() / 1000.0
         frameCountWindow = 0
         windowStartMs = SystemClock.elapsedRealtime()
@@ -348,6 +427,7 @@ class MainActivity : Activity() {
         lagMs = 0
         renderMs = 0.0
         connectButton.text = "Stop"
+        styleConnect(true)
         statusText.text = "Connecting"
         val base = baseUrl()
         val code = pairInput.text.toString().trim()
@@ -374,6 +454,7 @@ class MainActivity : Activity() {
         worker?.interrupt()
         worker = null
         connectButton.text = "Connect"
+        styleConnect(false)
         statusText.text = message
     }
 
@@ -410,6 +491,7 @@ class MainActivity : Activity() {
     }
 
     private fun onFrameShown(lag: Long, render: Double) {
+        if (pcMode) adaptFrameSize(lag)
         lagMs = lag
         renderMs = render
         frameCountWindow++
@@ -424,11 +506,28 @@ class MainActivity : Activity() {
     }
 
     private fun updateStats() {
-        statsText.text = String.format(
-            Locale.US,
-            "FPS %.0f   Lag %d ms   Render %.0f ms",
-            fpsValue, lagMs, renderMs
-        )
+        setStat(fpsText, String.format(Locale.US, "%.0f", fpsValue), "")
+        setStat(lagText, lagMs.toString(), "ms")
+        setStat(renderText, String.format(Locale.US, "%.0f", renderMs), "ms")
+    }
+
+    private fun adaptFrameSize(lag: Long) {
+        lagSamples.addLast(lag)
+        while (lagSamples.size > 10) lagSamples.removeFirst()
+        if (lagSamples.size < 10) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastSizeChangeMs < 3000) return
+        val average = lagSamples.average()
+        val next = when {
+            average > 90.0 && frameSizeIndex > 0 -> frameSizeIndex - 1
+            average < 45.0 && frameSizeIndex < frameSizes.lastIndex -> frameSizeIndex + 1
+            else -> frameSizeIndex
+        }
+        if (next != frameSizeIndex) {
+            frameSizeIndex = next
+            lastSizeChangeMs = now
+            lagSamples.clear()
+        }
     }
 
     private fun pcFrameLoop(base: String, code: String) {
@@ -439,8 +538,8 @@ class MainActivity : Activity() {
                 val t = SystemClock.elapsedRealtime() / 1000.0 - startSeconds
                 val url = String.format(
                     Locale.US,
-                    "%s/frame?yaw=%.5f&pitch=%.5f&zoom=%.3f&w=720&t=%.3f",
-                    base, yaw, pitch, zoom, t
+                    "%s/frame?yaw=%.5f&pitch=%.5f&zoom=%.3f&w=%d&t=%.3f",
+                    base, yaw, pitch, zoom, frameSizes[frameSizeIndex], t
                 )
                 conn = (URL(url).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 3000
@@ -486,6 +585,7 @@ class MainActivity : Activity() {
         mainHandler.post {
             if (!running.get()) {
                 connectButton.text = "Connect"
+                styleConnect(false)
             }
         }
     }
@@ -523,14 +623,14 @@ class MainActivity : Activity() {
         @Volatile var pitch: Double = 0.35
         @Volatile var zoom: Double = 1.0
 
-        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#111111") }
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#000000") }
         private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = accent
             strokeWidth = 4f
             style = Paint.Style.STROKE
         }
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#2a3a55")
+            color = surface
             style = Paint.Style.FILL
         }
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -557,8 +657,13 @@ class MainActivity : Activity() {
             })
 
         init {
-            background = rounded(Color.parseColor("#111111"))
+            background = rounded(Color.parseColor("#000000"))
             isClickable = true
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val width = MeasureSpec.getSize(widthMeasureSpec)
+            setMeasuredDimension(width, width * 9 / 16)
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -609,7 +714,13 @@ class MainActivity : Activity() {
                 drawCube(canvas)
                 return
             }
-            canvas.drawText("Frame yahan dikhega", width / 2f, height / 2f, textPaint)
+            val metrics = textPaint.fontMetrics
+            canvas.drawText(
+                "Frame yahan dikhega",
+                width / 2f,
+                height / 2f - (metrics.ascent + metrics.descent) / 2f,
+                textPaint
+            )
         }
 
         private fun drawCube(canvas: Canvas) {
