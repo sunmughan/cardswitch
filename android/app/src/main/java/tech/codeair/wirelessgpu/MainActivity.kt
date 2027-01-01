@@ -226,7 +226,7 @@ class MainActivity : Activity() {
             setBackgroundColor(bg)
         }
 
-        val title = label("Wireless GPU", 20f, textColor, true)
+        val title = label("CardSwitch", 20f, textColor, true)
         root.addView(title)
         root.addView(verticalSpacer(12))
 

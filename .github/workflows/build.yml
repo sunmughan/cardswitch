@@ -25,15 +25,15 @@ jobs:
         run: |
           gradle wrapper --gradle-version 8.9
           ./gradlew assembleDebug --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk ../wireless-gpu.apk
-          ls -lh ../wireless-gpu.apk
+          cp app/build/outputs/apk/debug/app-debug.apk ../cardswitch.apk
+          ls -lh ../cardswitch.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: wireless-gpu-apk
-          path: wireless-gpu.apk
+          name: cardswitch-apk
+          path: cardswitch.apk
       - name: Release APK
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v1.0.${{ github.run_number }}"
-          gh release create "$TAG" wireless-gpu.apk --title "Wireless GPU $TAG" --notes "Android APK build ${{ github.run_number }}"
+          gh release create "$TAG" cardswitch.apk --title "CardSwitch $TAG" --notes "Android APK build ${{ github.run_number }}"
