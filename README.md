@@ -63,7 +63,7 @@ First time only: if an old CardSwitch is already on the phone, remove it once, t
 
 ## What You See
 
-The phone shows FPS, Lag and Render time. Drag to rotate. Pinch to zoom.
+Shown FPS counts only frames you really see on the screen. It never goes above your screen refresh rate. A small line below shows how many frames come from the PC each second. Lag and Render time sit beside it. Drag to rotate. Pinch to zoom.
 
 Switch between **Phone GPU** and **PC GPU** any time.
 

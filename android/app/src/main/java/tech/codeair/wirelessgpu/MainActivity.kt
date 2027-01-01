@@ -60,6 +60,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 class MainActivity : Activity() {
@@ -80,6 +81,7 @@ class MainActivity : Activity() {
     private lateinit var cableChip: Button
     private lateinit var statusText: TextView
     private lateinit var fpsText: TextView
+    private lateinit var incomingText: TextView
     private lateinit var lagText: TextView
     private lateinit var renderText: TextView
     private lateinit var frameBox: FrameBox
@@ -103,12 +105,19 @@ class MainActivity : Activity() {
     }
 
     private val statsLock = Any()
-    private var frameCountWindow = 0
-    private var windowStartMs = SystemClock.elapsedRealtime()
+    // Sach wala counter: shownFrameTimes me sirf wahi frame aata hai jo
+    // asal me screen par dikha (present hua). Decode hue frame nahi gine jate.
+    private val shownFrameTimes = ArrayDeque<Long>()
+    // PC se aaye packet alag gine jate hain, alag chhoti line me dikhte hain.
+    private val incomingFrameTimes = ArrayDeque<Long>()
     @Volatile private var fpsValue = 0.0
+    @Volatile private var incomingFpsValue = 0.0
     @Volatile private var lagMs = 0L
     @Volatile private var renderMs = 0.0
-    @Volatile private var lastDecodedAtMs = 0L
+    @Volatile private var lastReceivedAtMs = 0L
+    @Volatile private var lastStatsPostMs = 0L
+    private var cachedRefreshCap = 60.0
+    private var cachedRefreshAtMs = 0L
     private val frameSizes = intArrayOf(480, 720, 960)
     @Volatile private var frameSizeIndex = 1
     private val lagSamples = ArrayDeque<Long>()
@@ -385,7 +394,7 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(12) }
         }
-        val fpsCard = statCard("FPS")
+        val fpsCard = statCard("Shown FPS")
         val lagCard = statCard("Lag")
         val renderCard = statCard("Render")
         fpsText = fpsCard.second
@@ -397,6 +406,13 @@ class MainActivity : Activity() {
         statsRow.addView(spacer(12))
         statsRow.addView(renderCard.first)
         root.addView(statsRow)
+        incomingText = label("From PC: 0 fps", 12f, secondary).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
+        }
+        root.addView(incomingText)
         root.addView(connCard)
         root.addView(gpuCard)
 
@@ -524,6 +540,9 @@ class MainActivity : Activity() {
             h264Active = false
             synchronized(codecLock) { releaseDecoderLocked() }
         }
+        if (::incomingText.isInitialized) {
+            incomingText.visibility = if (pc) View.VISIBLE else View.GONE
+        }
         frameView.yaw = yaw
         frameView.pitch = pitch
         frameView.zoom = zoom
@@ -556,12 +575,13 @@ class MainActivity : Activity() {
         frameSizeIndex = 1
         synchronized(statsLock) {
             lagSamples.clear()
-            frameCountWindow = 0
-            windowStartMs = SystemClock.elapsedRealtime()
+            shownFrameTimes.clear()
+            incomingFrameTimes.clear()
         }
         lastSizeChangeMs = SystemClock.elapsedRealtime()
         streamStartedAtMs = 0L
         fpsValue = 0.0
+        incomingFpsValue = 0.0
         lagMs = 0
         renderMs = 0.0
         hasPong = false
@@ -616,39 +636,104 @@ class MainActivity : Activity() {
         connectButton.text = "Connect"
         styleConnect(false)
         statusText.text = message
+        synchronized(statsLock) {
+            shownFrameTimes.clear()
+            incomingFrameTimes.clear()
+        }
+        fpsValue = 0.0
+        incomingFpsValue = 0.0
+        updateStats()
     }
 
     private fun postStatus(message: String) {
         mainHandler.post { statusText.text = message }
     }
 
-    private fun onDecodedFrame(lag: Long, render: Double, count: Int = 1) {
-        var shouldPost = false
-        synchronized(statsLock) {
-            lagMs = lag
-            renderMs = render
-            frameCountWindow += count
-            val now = SystemClock.elapsedRealtime()
-            lastDecodedAtMs = now
-            if (pcMode) {
-                lagSamples.addLast(lag)
-                while (lagSamples.size > 30) lagSamples.removeFirst()
+    private fun displayRefreshRate(): Double {
+        val rate = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display?.mode?.refreshRate?.toDouble() ?: 60.0
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay.refreshRate.toDouble()
             }
-            val elapsed = now - windowStartMs
-            if (elapsed >= 500) {
-                fpsValue = frameCountWindow * 1000.0 / elapsed.toDouble()
-                frameCountWindow = 0
-                windowStartMs = now
-                shouldPost = true
-            }
+        } catch (_: Exception) {
+            60.0
         }
-        if (shouldPost) {
+        return if (rate in 1.0..1000.0) rate else 60.0
+    }
+
+    // Ek second ki saaf ginati: pichhle 1000 ms me kitne frame, bas utna.
+    // Guchhe me frame aane par bhi number ek second ke kul se upar nahi uchhalta.
+    private fun pruneWindow(times: ArrayDeque<Long>, now: Long) {
+        while (times.isNotEmpty() && times.first() <= now - 1000L) {
+            times.removeFirst()
+        }
+    }
+
+    private fun refreshFpsValuesLocked(now: Long) {
+        pruneWindow(shownFrameTimes, now)
+        pruneWindow(incomingFrameTimes, now)
+        // Seema: screen jitni baar refresh hoti hai, dikhne wala FPS
+        // usse upar kabhi nahi dikhega. 120Hz screen par zyada se zyada 120.
+        if (now - cachedRefreshAtMs >= 1000L) {
+            cachedRefreshCap = displayRefreshRate().roundToInt().toDouble()
+            cachedRefreshAtMs = now
+        }
+        val cap = cachedRefreshCap
+        fpsValue = min(shownFrameTimes.size.toDouble(), cap)
+        incomingFpsValue = incomingFrameTimes.size.toDouble()
+    }
+
+    private fun postStatsThrottled(now: Long) {
+        if (now - lastStatsPostMs >= 250L) {
+            lastStatsPostMs = now
             mainHandler.post { updateStats() }
         }
     }
 
+    // Sirf screen par asal me dikha (present hua) frame yahan gina jata hai.
+    private fun onFrameShown() {
+        val now = SystemClock.elapsedRealtime()
+        synchronized(statsLock) {
+            shownFrameTimes.addLast(now)
+            refreshFpsValuesLocked(now)
+        }
+        postStatsThrottled(now)
+    }
+
+    // PC se aaya har frame packet yahan gina jata hai, alag line ke liye.
+    private fun onFrameReceived() {
+        val now = SystemClock.elapsedRealtime()
+        synchronized(statsLock) {
+            incomingFrameTimes.addLast(now)
+            lastReceivedAtMs = now
+            refreshFpsValuesLocked(now)
+        }
+        postStatsThrottled(now)
+    }
+
+    // Lag aur render sirf number update karte hain, FPS nahi ginte.
+    private fun onFrameMeta(lag: Long, render: Double) {
+        synchronized(statsLock) {
+            lagMs = lag
+            renderMs = render
+            if (pcMode) {
+                lagSamples.addLast(lag)
+                while (lagSamples.size > 30) lagSamples.removeFirst()
+            }
+        }
+    }
+
     private fun updateStats() {
+        synchronized(statsLock) {
+            refreshFpsValuesLocked(SystemClock.elapsedRealtime())
+        }
         setStat(fpsText, String.format(Locale.US, "%.0f", fpsValue), "")
+        if (::incomingText.isInitialized) {
+            incomingText.text =
+                "From PC: ${String.format(Locale.US, "%.0f", incomingFpsValue)} fps"
+        }
         setStat(lagText, lagMs.toString(), "ms")
         setStat(renderText, String.format(Locale.US, "%.0f", renderMs), "ms")
     }
@@ -667,7 +752,7 @@ class MainActivity : Activity() {
         synchronized(statsLock) {
             averageLag = if (lagSamples.size >= 10) lagSamples.average() else -1.0
         }
-        val effectiveFps = if (now - lastDecodedAtMs > 1000) 0.0 else fpsValue
+        val effectiveFps = if (now - lastReceivedAtMs > 1000) 0.0 else incomingFpsValue
         val next = when {
             frameSizeIndex > 0 && (averageLag > 40.0 || effectiveFps < 50.0) -> frameSizeIndex - 1
             frameSizeIndex < frameSizes.lastIndex && averageLag in 0.0..25.0 && effectiveFps >= 100.0 -> frameSizeIndex + 1
@@ -742,6 +827,7 @@ class MainActivity : Activity() {
                     break
                 }
                 evaluateAdaptive(session)
+                mainHandler.post { updateStats() }
             }
         }.apply {
             isDaemon = true
@@ -886,6 +972,7 @@ class MainActivity : Activity() {
             val payload = ByteArray(payloadLength)
             if (payloadLength > 0) data.readFully(payload)
             lastRenderMs = render
+            if (type == 1 || type == 2) onFrameReceived()
             when (type) {
                 1 -> handleH264(payload, keyframe, width, height, render)
                 2 -> handleJpeg(payload, render)
@@ -917,7 +1004,7 @@ class MainActivity : Activity() {
             frameView.pcMode = true
             frameView.invalidate()
         }
-        onDecodedFrame(estimateLag(decodeMs), render)
+        onFrameMeta(estimateLag(decodeMs), render)
     }
 
     private fun updateFrameAspect(width: Int, height: Int) {
@@ -953,6 +1040,12 @@ class MainActivity : Activity() {
             }
             format.setInteger(MediaFormat.KEY_PRIORITY, 0)
             created = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            // Frame asal me screen par render hone par hi ye callback aata hai.
+            // Bina dikhe gir gaya frame yahan kabhi nahi gina jayega.
+            created.setOnFrameRenderedListener(
+                { _, _, _ -> onFrameShown() },
+                mainHandler
+            )
             created.configure(format, targetSurface, null, 0)
             created.start()
             codecRef = created
@@ -1075,10 +1168,8 @@ class MainActivity : Activity() {
                 try {
                     var outputIndex = codec.dequeueOutputBuffer(info, 10000)
                     if (outputIndex >= 0) {
-                        var decodedCount = 0
                         var renderPts = info.presentationTimeUs
                         while (true) {
-                            decodedCount++
                             val nextInfo = MediaCodec.BufferInfo()
                             val nextIndex = try {
                                 codec.dequeueOutputBuffer(nextInfo, 0)
@@ -1109,7 +1200,7 @@ class MainActivity : Activity() {
                         } catch (_: Exception) {
                         }
                         h264Active = true
-                        onDecodedFrame(lag, meta?.renderMs ?: lastRenderMs, decodedCount)
+                        onFrameMeta(lag, meta?.renderMs ?: lastRenderMs)
                     }
                 } catch (_: IllegalStateException) {
                     break
@@ -1155,7 +1246,7 @@ class MainActivity : Activity() {
     }
 
     private fun onFrameShownPhone(render: Double) {
-        onDecodedFrame(render.toLong(), render)
+        onFrameMeta(render.toLong(), render)
     }
 
     override fun onDestroy() {
@@ -1254,6 +1345,7 @@ class MainActivity : Activity() {
         }
         private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
+        private var lastCountedBitmap: Bitmap? = null
         private var lastX = 0f
         private var lastY = 0f
         private var dragging = false
@@ -1327,11 +1419,16 @@ class MainActivity : Activity() {
                 val left = (width - dw) / 2f
                 val top = (height - dh) / 2f
                 canvas.drawBitmap(bmp, null, RectF(left, top, left + dw, top + dh), bitmapPaint)
+                if (bmp !== lastCountedBitmap) {
+                    lastCountedBitmap = bmp
+                    onFrameShown()
+                }
                 canvas.drawRoundRect(rect, dp(12).toFloat(), dp(12).toFloat(), borderPaint)
                 return
             }
             if (!pcMode) {
                 drawCube(canvas)
+                onFrameShown()
                 canvas.drawRoundRect(rect, dp(12).toFloat(), dp(12).toFloat(), borderPaint)
                 return
             }
