@@ -769,12 +769,38 @@ class Stats:
             }
 
 
+def persistent_pair_code():
+    """Pair code ek baar bane, phir hamesha wahi rahe.
+
+    APPDATA CardSwitch folder me save hota hai taaki PC app restart
+    par code na badle aur phone ka saved code kaam karta rahe.
+    """
+    base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    folder = os.path.join(base, "CardSwitch")
+    path = os.path.join(folder, "pair-code.txt")
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            saved = handle.read().strip()
+        if len(saved) == 6 and saved.isdigit():
+            return saved
+    except Exception:
+        pass
+    code = "%06d" % secrets.randbelow(1000000)
+    try:
+        os.makedirs(folder, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(code)
+    except Exception:
+        pass
+    return code
+
+
 class Service:
     """Protocol v1 server plus the state the window shows."""
 
     def __init__(self, port=PORT, pair_code=None):
         self.port = port
-        self.pair_code = pair_code or "%06d" % secrets.randbelow(1000000)
+        self.pair_code = pair_code or persistent_pair_code()
         self.worker = RenderWorker()
         self.stats = Stats()
         self.server = None
@@ -1061,7 +1087,7 @@ class Window:
         mid = y + self.HEADER_H / 2
         canvas.create_text(pad, mid, text="CardSwitch", fill=TEXT,
                            font=self.font(20, bold=True), anchor="w")
-        status = "Live" if running else "Band"
+        status = "Live" if running else "Stopped"
         status_font = self.tkfont.Font(family=self.family, size=12)
         status_w = status_font.measure(status)
         canvas.create_text(width - pad, mid, text=status, fill=SECONDARY,
@@ -1088,11 +1114,11 @@ class Window:
             x, y + 43, text=gpu_name, fill=TEXT,
             font=self.font(16, bold=True), anchor="w")
         if not ready:
-            gpu_line = "GPU jaanch chal rahi hai"
+            gpu_line = "Checking GPU"
         elif self.service.gpu_real:
-            gpu_line = "Asal GPU, encoder " + self.service.encoder_name
+            gpu_line = "Real GPU, encoder " + self.service.encoder_name
         else:
-            gpu_line = "CPU fallback render karega"
+            gpu_line = "CPU fallback will render"
         canvas.create_text(x, y + 66, text=gpu_line, fill=SECONDARY,
                            font=self.font(12), anchor="w")
         y += self.GPU_CARD_H + self.GAP
@@ -1108,9 +1134,9 @@ class Window:
 
         # Address card. Do line, har line 36, beech me halki border.
         self.card(pad, y, pad + inner, y + self.ADDRESS_CARD_H)
-        wifi = "%s:%d" % (lan_address(), self.service.port)
+        wifi = "%s:%d" % (lan_address(), self.service.port + STREAM_PORT_OFFSET)
         cable_ip = cable_address()
-        cable = "%s:%d" % (cable_ip or "127.0.0.1", self.service.port)
+        cable = "%s:%d" % (cable_ip or "127.0.0.1", self.service.port + STREAM_PORT_OFFSET)
         for index, (label, value) in enumerate(
                 (("WiFi Address", wifi), ("Cable Address", cable))):
             line_mid = y + 18 + index * 36
@@ -1199,7 +1225,7 @@ class Window:
 
         canvas.create_text(
             width / 2, y + self.BOTTOM_H / 2,
-            text="Phone aur PC ek hi WiFi par rakho",
+            text="Keep phone and PC on same WiFi",
             fill=SECONDARY, font=self.font(12), anchor="center")
 
     def press(self):
@@ -1250,7 +1276,7 @@ def main(argv=None):
         print("CardSwitch headless", flush=True)
         print("Renderer:", service.gpu_name, flush=True)
         print("gpu_real:", service.gpu_real, flush=True)
-        print("Address: %s:%d" % (lan_address(), service.port), flush=True)
+        print("Address: %s:%d" % (lan_address(), service.port + STREAM_PORT_OFFSET), flush=True)
         print("Pair code:", service.pair_code, flush=True)
         try:
             while True:

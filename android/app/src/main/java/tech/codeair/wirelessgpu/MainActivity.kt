@@ -2,6 +2,7 @@ package tech.codeair.wirelessgpu
 
 import android.app.Activity
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -91,6 +92,8 @@ class MainActivity : Activity() {
     @Volatile private var zoom = 1.0
     @Volatile private var pcMode = true
     @Volatile private var cableMode = false
+    private lateinit var prefs: SharedPreferences
+    private var savedWirelessAddress = ""
 
     private val running = AtomicBoolean(false)
     private var worker: Thread? = null
@@ -284,6 +287,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        prefs = getSharedPreferences("cardswitch", Context.MODE_PRIVATE)
+        savedWirelessAddress = prefs.getString("wireless_address", "") ?: ""
         window.statusBarColor = bg
         window.navigationBarColor = bg
 
@@ -395,7 +400,7 @@ class MainActivity : Activity() {
         root.addView(connCard)
         root.addView(gpuCard)
 
-        root.addView(label("Drag ghumao, pinch zoom karo", 12f, secondary).apply {
+        root.addView(label("Drag to rotate, pinch to zoom", 12f, secondary).apply {
             gravity = Gravity.CENTER
         })
 
@@ -450,10 +455,20 @@ class MainActivity : Activity() {
             }
         })
 
-        setCable(false)
-        setPcMode(true)
+        addressInput.setText(savedWirelessAddress)
+        pairInput.setText(prefs.getString("pair_code", "") ?: "")
+        setCable(prefs.getBoolean("cable_mode", false))
+        setPcMode(prefs.getBoolean("pc_mode", true))
         styleConnect(false)
         updateStats()
+        val savedCode = pairInput.text.toString().trim()
+        if (pcMode && savedWirelessAddress.isNotBlank() && savedCode.isNotBlank()) {
+            statusText.text = "Saved PC, connecting"
+            startLoop()
+        } else if (pcMode && cableMode && savedCode.isNotBlank()) {
+            statusText.text = "Saved PC, connecting"
+            startLoop()
+        }
     }
 
     private fun styleToggle(button: Button, selected: Boolean, radiusDp: Int = 12) {
@@ -472,7 +487,17 @@ class MainActivity : Activity() {
     }
 
     private fun setCable(cable: Boolean) {
+        if (cable && !cableMode) {
+            val current = addressInput.text.toString().trim()
+            if (current.isNotBlank() && !current.startsWith("127.0.0.1")) {
+                savedWirelessAddress = current
+            }
+        }
         cableMode = cable
+        if (::prefs.isInitialized) {
+            prefs.edit().putBoolean("cable_mode", cable)
+                .putString("wireless_address", savedWirelessAddress).apply()
+        }
         styleToggle(wirelessChip, !cable, 8)
         styleToggle(cableChip, cable, 8)
         if (cable) {
@@ -482,10 +507,7 @@ class MainActivity : Activity() {
         } else {
             addressInput.isEnabled = true
             addressInput.alpha = 1f
-            val current = addressInput.text.toString()
-            if (current == "127.0.0.1:8766" || current == "127.0.0.1:8765") {
-                addressInput.setText("")
-            }
+            addressInput.setText(savedWirelessAddress)
         }
     }
 
@@ -493,6 +515,7 @@ class MainActivity : Activity() {
         val wasRunning = running.get()
         if (wasRunning) stopLoop("Ready")
         pcMode = pc
+        if (::prefs.isInitialized) prefs.edit().putBoolean("pc_mode", pc).apply()
         styleToggle(phoneButton, !pc)
         styleToggle(pcButton, pc)
         frameView.pcMode = pc
@@ -526,7 +549,7 @@ class MainActivity : Activity() {
         if (running.get()) return
         val host = if (pcMode) parseHost() else ""
         if (pcMode && host.isEmpty()) {
-            statusText.text = "PC address likho"
+            statusText.text = "Enter PC address"
             return
         }
         running.set(true)
@@ -554,12 +577,22 @@ class MainActivity : Activity() {
         statusText.text = "Connecting"
         updateStats()
         val code = pairInput.text.toString().trim()
+        if (!cableMode) {
+            val typed = addressInput.text.toString().trim()
+            if (typed.isNotBlank()) savedWirelessAddress = typed
+        }
+        prefs.edit()
+            .putString("wireless_address", savedWirelessAddress)
+            .putString("pair_code", code)
+            .putBoolean("cable_mode", cableMode)
+            .putBoolean("pc_mode", pcMode)
+            .apply()
         val usePc = pcMode
         worker = Thread {
             if (usePc) {
                 pcStreamLoop(host, code)
             } else {
-                postStatus("Phone GPU chal raha hai")
+                postStatus("Phone GPU running")
                 phoneFrameLoop()
             }
         }.apply {
@@ -739,7 +772,7 @@ class MainActivity : Activity() {
             var session: Session? = null
             try {
                 if (!firstAttempt) {
-                    postStatus("Dobara jud raha hai")
+                    postStatus("Reconnecting to saved PC")
                 }
                 firstAttempt = false
                 val socket = Socket()
@@ -769,7 +802,7 @@ class MainActivity : Activity() {
                     mainHandler.post {
                         connectButton.text = "Connect"
                         styleConnect(false)
-                        statusText.text = "Pair code galat hai"
+                        statusText.text = "Wrong pair code. Edit and connect again"
                     }
                     return
                 }
@@ -817,7 +850,7 @@ class MainActivity : Activity() {
                 connectingSocket = null
             }
             if (!running.get()) break
-            postStatus("Connection toota, $backoffMs ms me dobara try")
+            postStatus("Connection lost. Retrying, tap Stop to edit")
             try {
                 Thread.sleep(backoffMs)
             } catch (_: InterruptedException) {
@@ -937,7 +970,7 @@ class MainActivity : Activity() {
             codecRef = null
             codecWidth = 0
             codecHeight = 0
-            postStatus("H264 decoder nahi mila")
+            postStatus("H264 decoder missing")
             false
         }
     }
@@ -1304,7 +1337,7 @@ class MainActivity : Activity() {
             }
             val metrics = textPaint.fontMetrics
             canvas.drawText(
-                "Frame yahan dikhega",
+                "Frame will show here",
                 width / 2f,
                 height / 2f - (metrics.ascent + metrics.descent) / 2f,
                 textPaint
