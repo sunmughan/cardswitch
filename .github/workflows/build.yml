@@ -35,15 +35,18 @@ jobs:
           export VERSION_CODE=$((100 + VERSION_CODE))
           gradle wrapper --gradle-version 8.9
           ./gradlew assembleRelease --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk ../cardswitch.apk
-          ls -lh ../cardswitch.apk
+          cp app/build/outputs/apk/standard/release/app-standard-release.apk ../cardswitch.apk
+          cp app/build/outputs/apk/next/release/app-next-release.apk ../cardswitch-next.apk
+          ls -lh ../cardswitch.apk ../cardswitch-next.apk
       - uses: actions/upload-artifact@v4
         with:
           name: cardswitch-apk
-          path: cardswitch.apk
+          path: |
+            cardswitch.apk
+            cardswitch-next.apk
       - name: Release APK
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v1.0.${{ github.run_number }}"
-          gh release create "$TAG" cardswitch.apk --title "CardSwitch $TAG" --notes "Android APK build ${{ github.run_number }}"
+          gh release create "$TAG" cardswitch.apk cardswitch-next.apk --title "CardSwitch $TAG" --notes "Android APK build ${{ github.run_number }}. cardswitch-next.apk purane debug key wale install ke saath bina uninstall lagta hai."
