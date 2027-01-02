@@ -1,7 +1,7 @@
 ; CardSwitch proper Windows installer. Python script kahin nahi dikhta,
 ; ek hi CardSwitch.exe install hota hai jo tray me chalta hai.
 #define MyAppName "CardSwitch"
-#define MyAppVersion "2.2.0"
+#define MyAppVersion "2.3.0"
 #define MyAppPublisher "Codeair Software Solutions"
 #define MyAppExeName "CardSwitch.exe"
 
