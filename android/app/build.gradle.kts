@@ -15,19 +15,6 @@ android {
         versionName = System.getenv("VERSION_NAME") ?: "1.1.2"
     }
 
-    // next flavor: purane debug key wale install ke saath bina uninstall
-    // lagne wala package. Dono flavor ek hi permanent key se sign hote hain.
-    flavorDimensions += "channel"
-    productFlavors {
-        create("standard") {
-            dimension = "channel"
-        }
-        create("next") {
-            dimension = "channel"
-            applicationId = "tech.codeair.cardswitch"
-        }
-    }
-
     signingConfigs {
         create("release") {
             val ksPath = System.getenv("CARDSWITCH_KEYSTORE_PATH")
