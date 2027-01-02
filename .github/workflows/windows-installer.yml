@@ -1,0 +1,70 @@
+name: Build Windows Installer
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "windows-app/**"
+      - ".github/workflows/windows-installer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install libraries
+        working-directory: windows-app
+        run: pip install -r requirements.txt
+      - name: Build CardSwitch.exe
+        working-directory: windows-app
+        run: >
+          pyinstaller --onefile --windowed --name CardSwitch
+          --icon icon.ico --add-data "icon.png;."
+          --hidden-import pystray._win32
+          cardswitch_app.py
+      - name: Smoke test health endpoints
+        working-directory: windows-app
+        shell: pwsh
+        run: |
+          $proc = Start-Process -FilePath "dist\CardSwitch.exe" -ArgumentList "--headless","--code","388185" -PassThru
+          $ok8770 = $false; $ok8765 = $false
+          for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep -Seconds 2
+            try { $r = Invoke-RestMethod "http://127.0.0.1:8770/health" -TimeoutSec 3; if ($r.protocol_version -eq 3) { $ok8770 = $true } } catch {}
+            try { $s = Invoke-RestMethod "http://127.0.0.1:8765/health" -TimeoutSec 3; if ($s.app -eq "wireless-gpu") { $ok8765 = $true } } catch {}
+            if ($ok8770 -and $ok8765) { break }
+          }
+          Write-Host "8770 protocol3 ok: $ok8770"
+          Write-Host "8765 stream ok: $ok8765"
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          if (-not ($ok8770 -and $ok8765)) { exit 1 }
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Build installer
+        working-directory: windows-app
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = (Get-Command ISCC.exe).Source }
+          & $iscc CardSwitch.iss
+          Get-ChildItem dist | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CardSwitchSetup
+          path: |
+            windows-app/dist/CardSwitchSetup.exe
+            windows-app/dist/CardSwitch.exe
+      - name: Release installer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "windows-v2.2.${{ github.run_number }}"
+          gh release create $tag windows-app/dist/CardSwitchSetup.exe --title "CardSwitch Windows $tag" --notes "Proper Windows app installer. Tray app, auto start, dono server ek hi exe me. Purani Python script aur scheduled task ki zaroorat nahi."
