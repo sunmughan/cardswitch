@@ -119,6 +119,7 @@ class MainActivity : Activity() {
     // Render time PC ke packet se asal aata hai. Na aaya ho to dash, zero nahi.
     @Volatile private var renderMs = -1.0
     @Volatile private var totalShownFrames = 0L
+    @Volatile private var totalReceivedFrames = 0L
     @Volatile private var liveGpuNote = ""
     @Volatile private var lastPacketType = 0
     @Volatile private var lastReceivedAtMs = 0L
@@ -348,60 +349,24 @@ class MainActivity : Activity() {
         statusText.gravity = Gravity.CENTER
         connCard.addView(statusText)
 
-        val gpuCard = card()
-        gpuCard.addView(label("Graphics", 13f, secondary, true))
-        gpuCard.addView(verticalSpacer(8))
-        val gpuRow = row()
-        phoneButton = makeButton("Phone GPU", 48)
-        pcButton = makeButton("PC GPU", 48)
-        gpuRow.addView(phoneButton)
-        gpuRow.addView(spacer(8))
-        gpuRow.addView(pcButton)
-        gpuCard.addView(gpuRow)
+        root.addView(connCard)
 
-        val frameCard = card()
-        frameBox = FrameBox(this)
+        // Sajawati preview nahi. Decoder ke liye sirf 1dp chhupa surface,
+        // screen par koi motion graphics nahi dikhta.
         surfaceView = SurfaceView(this)
         frameView = FrameView(this)
-        frameBox.addView(
-            surfaceView,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-        frameBox.addView(
-            frameView,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-        frameBox.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        )
-        frameCard.addView(frameBox)
-        frameCard.addView(verticalSpacer(10))
-        frameCard.addView(label("Zoom", 13f, secondary, true))
-        zoomSlider = SeekBar(this).apply {
-            max = 300
-            progress = 100
-            progressTintList = ColorStateList.valueOf(accent)
-            progressBackgroundTintList = ColorStateList.valueOf(secondary)
-            thumbTintList = ColorStateList.valueOf(accent)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(36)
-            )
-        }
-        frameCard.addView(zoomSlider)
-        root.addView(frameCard)
+        surfaceView.layoutParams = LinearLayout.LayoutParams(dp(1), dp(1))
+        frameView.layoutParams = LinearLayout.LayoutParams(dp(1), dp(1))
+        frameView.visibility = View.GONE
+        root.addView(surfaceView)
+        root.addView(frameView)
 
         val statsRow = row().apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(12) }
         }
-        val fpsCard = statCard("Shown FPS")
+        val fpsCard = statCard("PC FPS")
         val lagCard = statCard("Ping")
         val renderCard = statCard("Render")
         fpsText = fpsCard.second
@@ -413,70 +378,14 @@ class MainActivity : Activity() {
         statsRow.addView(spacer(12))
         statsRow.addView(renderCard.first)
         root.addView(statsRow)
-        incomingText = label("From PC: 0 fps", 12f, secondary).apply {
+        shownCountText = label("Frames from PC: 0", 13f, secondary).apply {
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(12) }
         }
-        root.addView(incomingText)
+        root.addView(shownCountText)
 
-        val testCard = card()
-        testCard.addView(label("Real Test", 13f, secondary, true))
-        testCard.addView(verticalSpacer(8))
-        val flowRow = row()
-        fun flowBox(text: String): TextView = label(text, 11f, textColor, true).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(4), dp(8), dp(4), dp(8))
-            background = rounded(bg, 8)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        fun flowArrow(): TextView = label("\u2192", 14f, accent, true).apply {
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(20), ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        flowRow.addView(flowBox("You drag"))
-        flowRow.addView(flowArrow())
-        flowRow.addView(flowBox("PC card renders"))
-        flowRow.addView(flowArrow())
-        flowRow.addView(flowBox("Frame returns"))
-        testCard.addView(flowRow)
-        testCard.addView(verticalSpacer(10))
-        testCard.addView(label("1. Tap Test PC. Drag the scene. It turns. That turn was rendered on the PC card.", 12f, secondary))
-        testCard.addView(verticalSpacer(6))
-        testCard.addView(label("2. Tap Test Phone. Drag again. This scene is made on the phone. See the difference.", 12f, secondary))
-        testCard.addView(verticalSpacer(6))
-        testCard.addView(label("3. On the PC, tap Stop. The phone frame freezes and Shown FPS falls to 0.", 12f, secondary))
-        testCard.addView(verticalSpacer(6))
-        testCard.addView(label("4. On the PC, tap Start. The frame moves again. Only real PC frames can do that.", 12f, secondary))
-        testCard.addView(verticalSpacer(10))
-        val testRow = row()
-        val testPcButton = makeButton("Test PC", 40)
-        val testPhoneButton = makeButton("Test Phone", 40)
-        testPcButton.setOnClickListener {
-            setPcMode(true)
-            if (!running.get()) startLoop()
-        }
-        testPhoneButton.setOnClickListener {
-            setPcMode(false)
-            if (!running.get()) startLoop()
-        }
-        testRow.addView(testPcButton)
-        testRow.addView(spacer(8))
-        testRow.addView(testPhoneButton)
-        testCard.addView(testRow)
-        testCard.addView(verticalSpacer(8))
-        shownCountText = label("Frames shown: 0", 12f, secondary).apply {
-            gravity = Gravity.CENTER
-        }
-        testCard.addView(shownCountText)
-        root.addView(testCard)
-        root.addView(connCard)
-        root.addView(gpuCard)
-
-        root.addView(label("Drag to rotate, pinch to zoom", 12f, secondary).apply {
-            gravity = Gravity.CENTER
-        })
 
         val scroll = ScrollView(this).apply {
             setBackgroundColor(bg)
@@ -509,30 +418,14 @@ class MainActivity : Activity() {
 
         wirelessChip.setOnClickListener { setCable(false) }
         cableChip.setOnClickListener { setCable(true) }
-        phoneButton.setOnClickListener { setPcMode(false) }
-        pcButton.setOnClickListener { setPcMode(true) }
         connectButton.setOnClickListener {
             if (running.get()) stopLoop("Stopped") else startLoop()
         }
-        zoomSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) {
-                    zoom = max(0.3, progress / 100.0)
-                    frameView.zoom = zoom
-                    frameView.invalidate()
-                    notifyControlChanged()
-                }
-            }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                sendControlNow()
-            }
-        })
 
         addressInput.setText(savedWirelessAddress)
         pairInput.setText(prefs.getString("pair_code", "") ?: "")
         setCable(prefs.getBoolean("cable_mode", false))
-        setPcMode(prefs.getBoolean("pc_mode", true))
+        setPcMode(true)
         styleConnect(false)
         updateStats()
         val savedCode = pairInput.text.toString().trim()
@@ -590,8 +483,6 @@ class MainActivity : Activity() {
         if (wasRunning) stopLoop("Ready")
         pcMode = pc
         if (::prefs.isInitialized) prefs.edit().putBoolean("pc_mode", pc).apply()
-        styleToggle(phoneButton, !pc)
-        styleToggle(pcButton, pc)
         frameView.pcMode = pc
         if (!pc) {
             frameView.bitmap = null
@@ -600,9 +491,6 @@ class MainActivity : Activity() {
         }
         pingMs = -1L
         renderMs = -1.0
-        if (::incomingText.isInitialized) {
-            incomingText.visibility = if (pc) View.VISIBLE else View.GONE
-        }
         frameView.yaw = yaw
         frameView.pitch = pitch
         frameView.zoom = zoom
@@ -646,6 +534,7 @@ class MainActivity : Activity() {
         pingMs = -1L
         renderMs = -1.0
         totalShownFrames = 0L
+        totalReceivedFrames = 0L
         lastPacketType = 0
         hasPong = false
         rttHalfMs = 0.0
@@ -772,6 +661,7 @@ class MainActivity : Activity() {
     private fun onFrameReceived() {
         val now = SystemClock.elapsedRealtime()
         synchronized(statsLock) {
+            totalReceivedFrames++
             incomingFrameTimes.addLast(now)
             lastReceivedAtMs = now
             refreshFpsValuesLocked(now)
@@ -795,11 +685,7 @@ class MainActivity : Activity() {
         synchronized(statsLock) {
             refreshFpsValuesLocked(SystemClock.elapsedRealtime())
         }
-        setStat(fpsText, String.format(Locale.US, "%.0f", fpsValue), "")
-        if (::incomingText.isInitialized) {
-            incomingText.text =
-                "From PC: ${String.format(Locale.US, "%.0f", incomingFpsValue)} fps"
-        }
+        setStat(fpsText, String.format(Locale.US, "%.0f", incomingFpsValue), "")
         if (pingMs >= 0) {
             setStat(lagText, pingMs.toString(), "ms")
         } else {
@@ -811,7 +697,7 @@ class MainActivity : Activity() {
             setStat(renderText, "\u2013", "")
         }
         if (::shownCountText.isInitialized) {
-            shownCountText.text = "Frames shown: $totalShownFrames"
+            shownCountText.text = "Frames from PC: $totalReceivedFrames"
         }
     }
 
@@ -1438,7 +1324,6 @@ class MainActivity : Activity() {
                     val newZoom = min(3.0, max(0.3, this@MainActivity.zoom * detector.scaleFactor))
                     this@MainActivity.zoom = newZoom
                     this@FrameView.zoom = newZoom
-                    zoomSlider.progress = (newZoom * 100).toInt()
                     notifyControlChanged()
                     invalidate()
                     return true
