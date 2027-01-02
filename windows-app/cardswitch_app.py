@@ -346,7 +346,7 @@ class Window:
         self.log_open = False
         self.root = tk.Tk()
         self.root.title(APP_NAME)
-        self.root.geometry("%dx%d" % (W, H))
+        self.root.geometry("%dx%d+1380+110" % (W, H))
         self.root.resizable(False, False)
         self.root.configure(bg=BG)
         self.root.protocol("WM_DELETE_WINDOW", self.hide)
@@ -578,7 +578,7 @@ class Window:
         self.root.deiconify()
         self.root.lift()
         self.root.attributes("-topmost", True)
-        self.root.after(600, lambda: self.root.attributes(
+        self.root.after(4000, lambda: self.root.attributes(
             "-topmost", False))
         self.root.focus_force()
 
