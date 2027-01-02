@@ -422,8 +422,8 @@ class Window:
         # pair code
         self._card(28, 212, 452, 332)
         self._text(52, 230, "PAIR CODE", 9, MUTED, bold=True)
-        spaced = "  ".join(self.servers.code)
-        self._text(240, 286, spaced, 44, bold=True, anchor="center",
+        spaced = " ".join(self.servers.code)
+        self._text(240, 286, spaced, 40, bold=True, anchor="center",
                    font="Consolas")
 
         # phone aur frames
@@ -479,17 +479,20 @@ class Window:
             font=("Consolas", 9), state="disabled", bd=0,
             highlightthickness=1, highlightbackground=CARD_EDGE)
         self.log_window = self.canvas.create_window(
-            28, 600, window=self.log_box, width=424, height=0, anchor="nw")
+            28, 600, window=self.log_box, width=424, height=0,
+            anchor="nw", state="hidden")
 
     def toggle_log(self):
         self.log_open = not self.log_open
         if self.log_open:
             self.root.geometry("%dx%d" % (W, H + 150))
             self.canvas.configure(height=H + 150)
-            self.canvas.itemconfigure(self.log_window, height=140)
+            self.canvas.itemconfigure(self.log_window, height=140,
+                                      state="normal")
             self.canvas.coords(self.log_window, 28, H + 4)
         else:
-            self.canvas.itemconfigure(self.log_window, height=0)
+            self.canvas.itemconfigure(self.log_window, height=0,
+                                      state="hidden")
             self.canvas.configure(height=H)
             self.root.geometry("%dx%d" % (W, H))
 
