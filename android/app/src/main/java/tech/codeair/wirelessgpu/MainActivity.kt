@@ -86,7 +86,6 @@ class MainActivity : Activity() {
     private lateinit var shownCountText: TextView
     private lateinit var lagText: TextView
     private lateinit var renderText: TextView
-    private lateinit var frameBox: FrameBox
     private lateinit var frameView: FrameView
     private lateinit var surfaceView: SurfaceView
     private lateinit var zoomSlider: SeekBar
@@ -1004,14 +1003,11 @@ class MainActivity : Activity() {
     }
 
     private fun updateFrameAspect(width: Int, height: Int) {
+        // Preview box screen se hataya gaya tha, frameBox kabhi banta hi nahi.
+        // Pehle yahan frameBox chhune se connect hote hi app band ho jata tha
+        // (UninitializedPropertyAccessException main thread par).
+        // Decoder surface chhupa 1dp hai, aspect ki zaroorat nahi hai.
         if (width <= 0 || height <= 0) return
-        val aspect = width.toFloat() / height.toFloat()
-        mainHandler.post {
-            if (frameBox.videoAspect != aspect) {
-                frameBox.videoAspect = aspect
-                frameBox.requestLayout()
-            }
-        }
     }
 
     private fun configureDecoder(width: Int, height: Int, force: Boolean): Boolean {
