@@ -38,6 +38,7 @@ import android.view.ViewOutlineProvider
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -224,9 +225,9 @@ class MainActivity : Activity() {
             this.inputType = inputType
             isSingleLine = true
             includeFontPadding = false
-            setPadding(dp(12), 0, dp(12), 0)
-            background = rounded(surface, 8)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40))
+            setPadding(dp(16), 0, dp(16), 0)
+            background = rounded(surface, 12)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52))
         }
     }
 
@@ -234,12 +235,12 @@ class MainActivity : Activity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = rounded(surface)
+            setPadding(dp(20), dp(20), dp(20), dp(20))
+            background = rounded(surface, 20)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(12) }
+            ).apply { bottomMargin = dp(20) }
         }
     }
 
@@ -276,9 +277,9 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = rounded(surface)
-            layoutParams = LinearLayout.LayoutParams(0, dp(64), 1f)
+            setPadding(dp(12), dp(16), dp(12), dp(16))
+            background = rounded(surface, 16)
+            layoutParams = LinearLayout.LayoutParams(0, dp(80), 1f)
             addView(label(name, 12f, secondary).apply {
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(
@@ -311,43 +312,53 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(16))
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), dp(32), dp(24), dp(32))
             setBackgroundColor(bg)
         }
 
-        root.addView(label("CardSwitch", 20f, textColor, true))
-        root.addView(verticalSpacer(12))
+        val appIcon = ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            layoutParams = LinearLayout.LayoutParams(dp(76), dp(76)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+        }
+        root.addView(appIcon)
+        root.addView(verticalSpacer(16))
+        root.addView(label("CardSwitch", 28f, textColor, true).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        })
+        root.addView(verticalSpacer(28))
 
         val connCard = card()
         connCard.addView(label("PC address", 13f, secondary, true))
-        connCard.addView(verticalSpacer(6))
+        connCard.addView(verticalSpacer(8))
         addressInput = makeInput("192.168.1.10:8766", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
         connCard.addView(addressInput)
-        connCard.addView(verticalSpacer(10))
+        connCard.addView(verticalSpacer(18))
         connCard.addView(label("Pair code", 13f, secondary, true))
-        connCard.addView(verticalSpacer(6))
+        connCard.addView(verticalSpacer(8))
         pairInput = makeInput("6 digit code", InputType.TYPE_CLASS_NUMBER)
         connCard.addView(pairInput)
-        connCard.addView(verticalSpacer(12))
+        connCard.addView(verticalSpacer(20))
 
         val chipRow = row()
-        wirelessChip = makeButton("Wireless", 32, 8)
-        cableChip = makeButton("Cable", 32, 8)
+        wirelessChip = makeButton("Wireless", 48, 12)
+        cableChip = makeButton("Cable", 48, 12)
         chipRow.addView(wirelessChip)
-        chipRow.addView(spacer(8))
+        chipRow.addView(spacer(12))
         chipRow.addView(cableChip)
         connCard.addView(chipRow)
-        connCard.addView(verticalSpacer(12))
+        connCard.addView(verticalSpacer(16))
 
-        connectButton = makeButton("Connect", 48)
+        connectButton = makeButton("Connect", 56)
         connectButton.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(56)
         )
         connCard.addView(connectButton)
-        connCard.addView(verticalSpacer(8))
-        statusText = label("Ready", 13f, secondary)
-        statusText.gravity = Gravity.CENTER
-        connCard.addView(statusText)
 
         root.addView(connCard)
 
@@ -373,9 +384,9 @@ class MainActivity : Activity() {
         lagText = lagCard.second
         renderText = renderCard.second
         statsRow.addView(fpsCard.first)
-        statsRow.addView(spacer(12))
+        statsRow.addView(spacer(14))
         statsRow.addView(lagCard.first)
-        statsRow.addView(spacer(12))
+        statsRow.addView(spacer(14))
         statsRow.addView(renderCard.first)
         root.addView(statsRow)
         shownCountText = label("Frames from PC: 0", 13f, secondary).apply {
@@ -385,6 +396,17 @@ class MainActivity : Activity() {
             ).apply { bottomMargin = dp(12) }
         }
         root.addView(shownCountText)
+        root.addView(verticalSpacer(28))
+        statusText = label("PC GPU ready", 15f, secondary).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(20), dp(18), dp(20), dp(18))
+            background = rounded(surface, 16)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        root.addView(statusText)
+        root.addView(verticalSpacer(24))
 
 
         val scroll = ScrollView(this).apply {
@@ -465,8 +487,8 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean("cable_mode", cable)
                 .putString("wireless_address", savedWirelessAddress).apply()
         }
-        styleToggle(wirelessChip, !cable, 8)
-        styleToggle(cableChip, cable, 8)
+        styleToggle(wirelessChip, !cable, 12)
+        styleToggle(cableChip, cable, 12)
         if (cable) {
             addressInput.setText("127.0.0.1:8766")
             addressInput.isEnabled = false
